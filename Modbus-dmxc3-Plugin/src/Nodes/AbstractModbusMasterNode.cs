@@ -2,6 +2,7 @@
 using LumosLIB.Kernel.Log;
 using LumosLIB.Tools;
 using LumosProtobuf;
+using LumosProtobuf.Input;
 using org.dmxc.lumos.Kernel.Modbus;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -15,6 +16,9 @@ namespace org.dmxc.lumos.Kernel.Input.v2.Worker
 
         private const string P_IPADDRESS = "IPAddress";
         private const string P_PORT = "Port";
+        private const string PING_OUTPUT_ID = "TG2OYS50Q2UQ";
+        private const string PING_INPUT_ID = "FMJRM0D0UGBY";
+        private const string REGISTER_OUTPUT_ID_PREFIX = "KGZU067STMC5";
 
         private IGraphNodeInputPort inputPing;
         private IGraphNodeOutputPort outputPing;
@@ -52,36 +56,17 @@ namespace org.dmxc.lumos.Kernel.Input.v2.Worker
 
         public override void AddDefaultPorts()
         {
-            outputPing = Outputs.SingleOrDefault(c => c.Name == "PING") ??
-                         AddOutputPort(name: "PING");
-            outputPing.ShortName = T._("PING");
+            outputPing = GetOrAddOutputPort(PING_OUTPUT_ID, EWellKnownInputType.String, "Ping");
+            outputPing.ShortName = T._("Ping");
 
-            inputPing = Inputs.SingleOrDefault(c => c.Name == "PING") ??
-                               AddInputPort(name: "PING");
-            inputPing.ShortName = T._("PING");
+            inputPing = GetOrAddInputPort(PING_INPUT_ID, EWellKnownInputType.Trigger, "Ping");
+            inputPing.ShortName = T._("Ping");
             inputPing.ShowAsParameter = false;
-            inputPing.InputValueChanged += (sender, value) =>
-            {
-                if (true.Equals(value))
-                {
-                    var t = Task.Run(() =>
-                    {
-                        Ping ping = new Ping();
-                        PingReply pingresult = ping.Send(ModbusMaster.IPAddress, 200);
-                        if (!pingresult.Status.Equals(outputPing.Value))
-                        {
-                            outputPing.Value = pingresult.Status;
-                            this.OnProcessRequested();
-                        }
-                    });
-                    t.Start();
-                }
-            };
 
             foreach (var abstractModbusRegister in ModbusMaster.Registers)
             {
-                var output = Outputs.SingleOrDefault(c => c.Name == abstractModbusRegister.Name) ??
-                             AddOutputPort(name: abstractModbusRegister.Name);
+                var outputID = $"{REGISTER_OUTPUT_ID_PREFIX}_{abstractModbusRegister.Address}_{abstractModbusRegister.Name}";
+                var output = GetOrAddOutputPort(outputID, GetIoType(abstractModbusRegister), abstractModbusRegister.Name);
                 output.ShortName = T._(abstractModbusRegister.Name);
                 outputRegisters.Add(
                     new Pair<IGraphNodeOutputPort, AbstractModbusMaster.AbstractModbusRegister>(output,
@@ -95,27 +80,78 @@ namespace org.dmxc.lumos.Kernel.Input.v2.Worker
             AssignEvents(false);
         }
 
+        private static EWellKnownInputType GetIoType(AbstractModbusMaster.AbstractModbusRegister register)
+        {
+            switch (register)
+            {
+                case AbstractModbusMaster.BoolModbusRegister:
+                    return EWellKnownInputType.Bool;
+                case AbstractModbusMaster.AbstractNumericModbusRegister:
+                    return EWellKnownInputType.Numeric;
+                default:
+                    return EWellKnownInputType.Any;
+            }
+        }
+
         private void AssignEvents(bool register)
         {
             if (register)
+            {
                 ModbusManager.getInstance().AddMasterRemoteDevice(ModbusMaster);
+                if (inputPing is not null)
+                    inputPing.InputValueChanged += InputPing_InputValueChanged;
+            }
             else
+            {
                 ModbusManager.getInstance().RemoveMasterRemoteDevice(ModbusMaster);
+                if (inputPing is not null)
+                    inputPing.InputValueChanged -= InputPing_InputValueChanged;
+            }
 
             lock (outputRegisters)
-                foreach (var val in outputRegisters)
+            {
+                foreach (var abstractModbusRegister in outputRegisters.Select(outputRegister => outputRegister.Right))
                 {
-                    var abstractModbusRegister = val.Right;
-                    abstractModbusRegister.ValueChanged += (o, e) =>
-                    {
-                        var output = val.Left;
-                        if ((output.Value == null && abstractModbusRegister.Value != null) || !(output?.Value?.Equals(abstractModbusRegister.Value) ?? false))
-                        {
-                            output.Value = abstractModbusRegister.Value;
-                            this.OnProcessRequested();
-                        }
-                    };
+                    if (register)
+                        abstractModbusRegister.ValueChanged += Register_ValueChanged;
+                    else
+                        abstractModbusRegister.ValueChanged -= Register_ValueChanged;
                 }
+            }
+        }
+
+        private void InputPing_InputValueChanged(GraphNodeID nodeID, string portID, object value)
+        {
+            if (!true.Equals(value))
+                return;
+
+            Task.Run(() =>
+            {
+                using var ping = new Ping();
+                PingReply pingResult = ping.Send(ModbusMaster.IPAddress, 200);
+                var status = pingResult.Status.ToString();
+                if (!status.Equals(outputPing.Value))
+                {
+                    outputPing.Value = status;
+                    this.OnProcessRequested();
+                }
+            });
+        }
+
+        private void Register_ValueChanged(object? sender, EventArgs args)
+        {
+            if (sender is not AbstractModbusMaster.AbstractModbusRegister abstractModbusRegister)
+                return;
+
+            IGraphNodeOutputPort? output;
+            lock (outputRegisters)
+                output = outputRegisters.FirstOrDefault(outputRegister => outputRegister.Right == abstractModbusRegister)?.Left;
+
+            if ((output is not null) && !Equals(output.Value, abstractModbusRegister.Value))
+            {
+                output.Value = abstractModbusRegister.Value;
+                this.OnProcessRequested();
+            }
         }
         #region Parameters
 
