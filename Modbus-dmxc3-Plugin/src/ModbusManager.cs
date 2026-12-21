@@ -24,6 +24,8 @@ namespace org.dmxc.lumos.Kernel.Modbus
         private ModbusServer server;
 
         private ushort _lastShownAddresses = 0;
+        private ModbusServer.HoldingRegistersChangedHandler? _holdingRegistersChanged;
+        private ModbusServer.CoilsChangedHandler? _coilsChanged;
 
         private ModbusManager()
         {
@@ -52,6 +54,8 @@ namespace org.dmxc.lumos.Kernel.Modbus
         {
             this.initializeManager();
             server = new ModbusServer();
+            server.HoldingRegistersChanged += Server_HoldingRegistersChanged;
+            server.CoilsChanged += Server_CoilsChanged;
             server.Listen();
 
             SettingsManager s = SettingsManager.getInstance();
@@ -191,7 +195,7 @@ namespace org.dmxc.lumos.Kernel.Modbus
             if (getInstance().IsInitialized)
             {
                 int[] array = new int[values];
-                Array.ConstrainedCopy(getInstance().server.holdingRegisters.localArray, address, array, 0, values);
+                Array.ConstrainedCopy(getInstance().server.holdingRegisters.localArray, address + 1, array, 0, values);
                 return array;
             }
             return new int[0];
@@ -237,7 +241,7 @@ namespace org.dmxc.lumos.Kernel.Modbus
 
         public static uint GetHoldingRegisterUInt(ushort address)
         {
-            return (uint)ModbusClient.ConvertRegistersToInt(GetHoldingRegister(address, 1), ModbusClient.RegisterOrder.HighLow);
+            return (uint)ModbusClient.ConvertRegistersToInt(GetHoldingRegister(address, 2), ModbusClient.RegisterOrder.HighLow);
         }
         public static void SetHoldingRegister(ushort address, long values)
         {
@@ -274,15 +278,18 @@ namespace org.dmxc.lumos.Kernel.Modbus
             return ModbusClient.ConvertRegistersToFloat(GetHoldingRegister(address, 2), ModbusClient.RegisterOrder.HighLow);
         }
 
+        /// <summary>
+        /// Raised when a client has written holding registers, with the address of the first one
+        /// </summary>
         public static event ModbusServer.HoldingRegistersChangedHandler HoldingRegistersChanged
         {
             add
             {
-                getInstance().server.HoldingRegistersChanged += value;
+                getInstance()._holdingRegistersChanged += value;
             }
             remove
             {
-                getInstance().server.HoldingRegistersChanged -= value;
+                getInstance()._holdingRegistersChanged -= value;
             }
         }
 
@@ -290,7 +297,7 @@ namespace org.dmxc.lumos.Kernel.Modbus
         {
             if (getInstance().IsInitialized)
                 for (int i = 0; i < values.Length; i++)
-                    getInstance().server.coils[address + 1] = values[i];
+                    getInstance().server.coils[address + i + 1] = values[i];
         }
         public static bool[] GetCoils(ushort address, int values)
         {
@@ -299,26 +306,47 @@ namespace org.dmxc.lumos.Kernel.Modbus
             if (getInstance().IsInitialized)
             {
                 bool[] array = new bool[values];
-                Array.ConstrainedCopy(getInstance().server.coils.localArray, address, array, 0, values);
+                Array.ConstrainedCopy(getInstance().server.coils.localArray, address + 1, array, 0, values);
                 return array;
             }
             return new bool[0];
         }
+        /// <summary>
+        /// Raised when a client has written coils, with the address of the first one
+        /// </summary>
         public static event ModbusServer.CoilsChangedHandler CoilsChanged
         {
             add
             {
-                getInstance().server.CoilsChanged += value;
+                getInstance()._coilsChanged += value;
             }
             remove
             {
-                getInstance().server.CoilsChanged -= value;
+                getInstance()._coilsChanged -= value;
             }
+        }
+
+        /// <summary>
+        /// The server stores and reports the register with the address A at the index A + 1
+        /// </summary>
+        private void Server_HoldingRegistersChanged(int register, int numberOfRegisters)
+        {
+            _holdingRegistersChanged?.Invoke(register - 1, numberOfRegisters);
+        }
+
+        /// <summary>
+        /// The server stores and reports the coil with the address A at the index A + 1
+        /// </summary>
+        private void Server_CoilsChanged(int coil, int numberOfCoils)
+        {
+            _coilsChanged?.Invoke(coil - 1, numberOfCoils);
         }
 
         void IManager.shutdown()
         {
             SettingsManager.getInstance().SettingChanged -= ModbusManager_SettingChanged;
+            server.HoldingRegistersChanged -= Server_HoldingRegistersChanged;
+            server.CoilsChanged -= Server_CoilsChanged;
             this.shutdownManager();
         }
 
