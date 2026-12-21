@@ -3,6 +3,7 @@ using LumosLIB.Kernel.Log;
 using LumosLIB.Tools;
 using LumosProtobuf.Resource;
 using org.dmxc.lumos.Kernel.Input.v2;
+using org.dmxc.lumos.Kernel.Modbus.NodeTypes;
 using org.dmxc.lumos.Kernel.Monitoring;
 using org.dmxc.lumos.Kernel.Resource;
 using org.dmxc.lumos.Kernel.Run;
@@ -17,13 +18,19 @@ namespace org.dmxc.lumos.Kernel.Modbus
         private static new readonly ILumosLog log = LumosLogger.getInstance(typeof(ModbusManager));
         private static readonly ModbusManager instance = new ModbusManager();
 
-        private const string MODBUS_INPUTASSIGNMENT_VISIBLE = "MODBUS.INPUTASSIGNMENT.VISIBLE";
+        /// <summary>
+        /// The ID, with which the node types are registered like the ones of a plugin
+        /// </summary>
+        public const string PLUGIN_ID = "f2d5bd0d-bcef-4baf-b519-eee53f105e7d";
+
+        private const ushort FIRST_NODE_ADDRESS = 1000;
         private const string MODBUS_INPUTASSIGNMENT_AVAILABLE_ADDRESSES = "MODBUS.INPUTASSIGNMENT.AVAILABLE_ADDRESSES";
 
         private List<AbstractModbusMaster> modbusMastersRemoteDevices = new List<AbstractModbusMaster>();
         private ModbusServer server;
 
-        private ushort _lastShownAddresses = 0;
+        private readonly object _nodeTypesSync = new object();
+        private readonly List<ModbusNodeType> _nodeTypes = new List<ModbusNodeType>();
         private ModbusServer.HoldingRegistersChangedHandler? _holdingRegistersChanged;
         private ModbusServer.CoilsChangedHandler? _coilsChanged;
 
@@ -59,94 +66,32 @@ namespace org.dmxc.lumos.Kernel.Modbus
             server.Listen();
 
             SettingsManager s = SettingsManager.getInstance();
-            s.RegisterKernelSetting(new SettingsMetadata(ESettingsRegisterType.BOTH, "Settings:Modbus", T._("Show in InputAssignment"), MODBUS_INPUTASSIGNMENT_VISIBLE, String.Empty), false);
             s.RegisterKernelSetting(new SettingsMetadata(ESettingsRegisterType.BOTH, "Settings:Modbus", T._("Available Addresses in InputAssignment"), MODBUS_INPUTASSIGNMENT_AVAILABLE_ADDRESSES, String.Empty)
             {
                 Min = 1,
                 Max = ushort.MaxValue
             }, (ushort)4);
             SettingsManager.getInstance().SettingChanged += ModbusManager_SettingChanged;
-            if (SettingsManager.getInstance().GetKernelSetting<bool>(ESettingsType.APPLICATION, MODBUS_INPUTASSIGNMENT_VISIBLE))
-                this.ShowInInputAssignment();
-            else
-                this.RemoveFromInputAssignment();
+
+            lock (_nodeTypesSync)
+                _nodeTypes.AddRange(ModbusDataType.All.Select(dataType => new ModbusNodeType(PLUGIN_ID, dataType)));
+            UpdateNodeAddresses();
         }
 
         private void ModbusManager_SettingChanged(object sender, SettingChangedEventArgs args)
         {
-            if (args.SettingsPath == MODBUS_INPUTASSIGNMENT_VISIBLE)
-            {
-                if ((bool)args.NewValue)
-                    this.ShowInInputAssignment();
-                else
-                    this.RemoveFromInputAssignment();
-            }
-
             if (args.SettingsPath == MODBUS_INPUTASSIGNMENT_AVAILABLE_ADDRESSES)
-            {
-                var val = SettingsManager.getInstance().GetKernelSetting<bool>(ESettingsType.APPLICATION, MODBUS_INPUTASSIGNMENT_VISIBLE);
-                if (val)
-                {
-                    this.RemoveFromInputAssignment();
-                    this.ShowInInputAssignment();
-                }
-            }
+                UpdateNodeAddresses();
         }
 
-        private void ShowInInputAssignment()
+        /// <summary>
+        /// Offers the addresses of the setting in the node types
+        /// </summary>
+        private void UpdateNodeAddresses()
         {
-            const ushort startAddress = 1000;
-            ushort count = (ushort)SettingsManager.getInstance()
-                .GetKernelSetting<int>(ESettingsType.PROJECT_APPLICATION, MODBUS_INPUTASSIGNMENT_AVAILABLE_ADDRESSES);
-
-            if (_lastShownAddresses == count) return;
-            _lastShownAddresses = count;
-
-            for (ushort i = startAddress; i < startAddress + count; i++)
-            {
-                InputManager.getInstance().RegisterSink(new CoilModbusOutputSink(i));
-                InputManager.getInstance().RegisterSink(new ShortModbusOutputSink(i));
-                InputManager.getInstance().RegisterSink(new UShortModbusOutputSink(i));
-                if (i % 2 == 0)
-                {
-                    InputManager.getInstance().RegisterSink(new IntModbusOutputSink(i));
-                    InputManager.getInstance().RegisterSink(new UIntModbusOutputSink(i));
-                    InputManager.getInstance().RegisterSink(new FloatModbusOutputSink(i));
-                }
-
-                if (i % 4 == 0)
-                {
-                    InputManager.getInstance().RegisterSink(new LongModbusOutputSink(i));
-                    InputManager.getInstance().RegisterSink(new ULongModbusOutputSink(i));
-                    InputManager.getInstance().RegisterSink(new DoubleModbusOutputSink(i));
-                }
-            }
-            for (ushort i = startAddress; i < startAddress + count; i++)
-            {
-                InputManager.getInstance().RegisterSource(new CoilModbusInputSource(i));
-                InputManager.getInstance().RegisterSource(new ShortModbusInputSource(i));
-                InputManager.getInstance().RegisterSource(new UShortModbusInputSource(i));
-                if (i % 2 == 0)
-                {
-                    InputManager.getInstance().RegisterSource(new IntModbusInputSource(i));
-                    InputManager.getInstance().RegisterSource(new UIntModbusInputSource(i));
-                    InputManager.getInstance().RegisterSource(new FloatModbusInputSource(i));
-                }
-
-                if (i % 4 == 0)
-                {
-                    InputManager.getInstance().RegisterSource(new LongModbusInputSource(i));
-                    InputManager.getInstance().RegisterSource(new ULongModbusInputSource(i));
-                    InputManager.getInstance().RegisterSource(new DoubleModbusInputSource(i));
-                }
-            }
-        }
-
-        private void RemoveFromInputAssignment()
-        {
-            InputManager.getInstance().UnregisterSinks(InputManager.getInstance().Sinks.OfType<AbstractModbusOutputSink>());
-            InputManager.getInstance().UnregisterSources(InputManager.getInstance().Sources.OfType<AbstractModbusInputSource>());
-            _lastShownAddresses = 0;
+            var numberOfAddresses = SettingsManager.getInstance().GetKernelSetting<int>(ESettingsType.PROJECT_APPLICATION, MODBUS_INPUTASSIGNMENT_AVAILABLE_ADDRESSES);
+            lock (_nodeTypesSync)
+                _nodeTypes.ForEach(nodeType => nodeType.SetAddresses(FIRST_NODE_ADDRESS, (ushort)Math.Clamp(numberOfAddresses, 0, ushort.MaxValue)));
         }
 
         private void autoRefresh(object state)
@@ -347,6 +292,12 @@ namespace org.dmxc.lumos.Kernel.Modbus
             SettingsManager.getInstance().SettingChanged -= ModbusManager_SettingChanged;
             server.HoldingRegistersChanged -= Server_HoldingRegistersChanged;
             server.CoilsChanged -= Server_CoilsChanged;
+            lock (_nodeTypesSync)
+            {
+                _nodeTypes.ForEach(nodeType => nodeType.Dispose());
+                _nodeTypes.Clear();
+            }
+
             this.shutdownManager();
         }
 
@@ -376,12 +327,7 @@ namespace org.dmxc.lumos.Kernel.Modbus
 
         void ILumosProjectManager.loadProject(LumosIOContext context, ELoadTime time)
         {
-            this.RemoveFromInputAssignment();
-            if (SettingsManager.getInstance().GetKernelSetting<bool>(ESettingsType.PROJECT_APPLICATION, MODBUS_INPUTASSIGNMENT_VISIBLE))
-            {
-                this.ShowInInputAssignment();
-            }
-
+            UpdateNodeAddresses();
         }
 
         void ILumosProjectManager.saveProject(LumosIOContext context)
