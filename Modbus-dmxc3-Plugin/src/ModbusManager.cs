@@ -7,9 +7,7 @@ using org.dmxc.lumos.Kernel.Modbus.NodeTypes;
 using org.dmxc.lumos.Kernel.Monitoring;
 using org.dmxc.lumos.Kernel.Resource;
 using org.dmxc.lumos.Kernel.Run;
-using org.dmxc.lumos.Kernel.Settings;
 using System.Collections.ObjectModel;
-using T = LumosLIB.Tools.I18n.DummyT;
 
 namespace org.dmxc.lumos.Kernel.Modbus
 {
@@ -22,9 +20,6 @@ namespace org.dmxc.lumos.Kernel.Modbus
         /// The ID, with which the node types are registered like the ones of a plugin
         /// </summary>
         public const string PLUGIN_ID = "f2d5bd0d-bcef-4baf-b519-eee53f105e7d";
-
-        private const ushort FIRST_NODE_ADDRESS = 1000;
-        private const string MODBUS_INPUTASSIGNMENT_AVAILABLE_ADDRESSES = "MODBUS.INPUTASSIGNMENT.AVAILABLE_ADDRESSES";
 
         private List<AbstractModbusMaster> modbusMastersRemoteDevices = new List<AbstractModbusMaster>();
         private ModbusServer server;
@@ -65,33 +60,8 @@ namespace org.dmxc.lumos.Kernel.Modbus
             server.CoilsChanged += Server_CoilsChanged;
             server.Listen();
 
-            SettingsManager s = SettingsManager.getInstance();
-            s.RegisterKernelSetting(new SettingsMetadata(ESettingsRegisterType.BOTH, "Settings:Modbus", T._("Available Addresses in InputAssignment"), MODBUS_INPUTASSIGNMENT_AVAILABLE_ADDRESSES, String.Empty)
-            {
-                Min = 1,
-                Max = ushort.MaxValue
-            }, (ushort)4);
-            SettingsManager.getInstance().SettingChanged += ModbusManager_SettingChanged;
-
             lock (_nodeTypesSync)
                 _nodeTypes.AddRange(ModbusDataType.All.Select(dataType => new ModbusNodeType(PLUGIN_ID, dataType)));
-            UpdateNodeAddresses();
-        }
-
-        private void ModbusManager_SettingChanged(object sender, SettingChangedEventArgs args)
-        {
-            if (args.SettingsPath == MODBUS_INPUTASSIGNMENT_AVAILABLE_ADDRESSES)
-                UpdateNodeAddresses();
-        }
-
-        /// <summary>
-        /// Offers the addresses of the setting in the node types
-        /// </summary>
-        private void UpdateNodeAddresses()
-        {
-            var numberOfAddresses = SettingsManager.getInstance().GetKernelSetting<int>(ESettingsType.PROJECT_APPLICATION, MODBUS_INPUTASSIGNMENT_AVAILABLE_ADDRESSES);
-            lock (_nodeTypesSync)
-                _nodeTypes.ForEach(nodeType => nodeType.SetAddresses(FIRST_NODE_ADDRESS, (ushort)Math.Clamp(numberOfAddresses, 0, ushort.MaxValue)));
         }
 
         private void autoRefresh(object state)
@@ -289,7 +259,6 @@ namespace org.dmxc.lumos.Kernel.Modbus
 
         void IManager.shutdown()
         {
-            SettingsManager.getInstance().SettingChanged -= ModbusManager_SettingChanged;
             server.HoldingRegistersChanged -= Server_HoldingRegistersChanged;
             server.CoilsChanged -= Server_CoilsChanged;
             lock (_nodeTypesSync)
@@ -307,7 +276,6 @@ namespace org.dmxc.lumos.Kernel.Modbus
             {
                 List<Type> l = new List<Type>()
                 {
-                    typeof(SettingsManager),
                     typeof(InputManager)
                 };
                 return l.AsReadOnly();
@@ -327,7 +295,6 @@ namespace org.dmxc.lumos.Kernel.Modbus
 
         void ILumosProjectManager.loadProject(LumosIOContext context, ELoadTime time)
         {
-            UpdateNodeAddresses();
         }
 
         void ILumosProjectManager.saveProject(LumosIOContext context)

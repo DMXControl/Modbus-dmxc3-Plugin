@@ -1,11 +1,12 @@
 ﻿using LumosLIB.Kernel.Log;
 using org.dmxc.lumos.Kernel.Input.v2;
 using org.dmxc.lumos.Kernel.Input.v2.PluginNodes;
+using T = LumosLIB.Tools.I18n.DummyT;
 
 namespace org.dmxc.lumos.Kernel.Modbus.NodeTypes
 {
     /// <summary>
-    /// The node type of a data type. Its elements are the addresses of the Modbus server, where a value of the data type can start.
+    /// The node type of a data type. The user types the address of the Modbus server at the node, where a value of the data type starts.
     /// The output shows the value, which a client has written, the input writes the value for the clients.
     /// </summary>
     public sealed class ModbusNodeType : IDisposable
@@ -22,8 +23,6 @@ namespace org.dmxc.lumos.Kernel.Modbus.NodeTypes
         private static readonly ILumosLog log = LumosLogger.getInstance(typeof(ModbusNodeType));
 
         private readonly IPluginNodeType _type;
-        private readonly object _addressesSync = new object();
-        private volatile IReadOnlyList<ushort> _addresses = Array.Empty<ushort>();
 
         /// <param name="pluginID">The GUID of the Modbus support, which offers all its node types</param>
         public ModbusNodeType(string pluginID, ModbusDataType dataType)
@@ -31,10 +30,14 @@ namespace org.dmxc.lumos.Kernel.Modbus.NodeTypes
             DataType = dataType;
             _type = InputManager.getInstance().RegisterPluginNodeType(CreateBuilder(pluginID, dataType));
             _type.InputChanged += Type_InputChanged;
+            _type.UsedElementsChanged += Type_UsedElementsChanged;
             if (DataType.IsCoil)
                 ModbusManager.CoilsChanged += ModbusManager_ValuesChanged;
             else
                 ModbusManager.HoldingRegistersChanged += ModbusManager_ValuesChanged;
+
+            // Nodes of a loaded project may use addresses already
+            SetOutputValues(_type.UsedElements);
         }
 
         public ModbusDataType DataType { get; }
@@ -45,48 +48,45 @@ namespace org.dmxc.lumos.Kernel.Modbus.NodeTypes
                 ModbusManager.CoilsChanged -= ModbusManager_ValuesChanged;
             else
                 ModbusManager.HoldingRegistersChanged -= ModbusManager_ValuesChanged;
+            _type.UsedElementsChanged -= Type_UsedElementsChanged;
             _type.InputChanged -= Type_InputChanged;
             _type.Dispose();
         }
 
         /// <summary>
-        /// Offers the addresses from the first one on, where a value of the data type can start and fits into the server.
-        /// The outputs of the new addresses get the current values.
+        /// The largest address, where a value of the data type starts and still fits into the server
         /// </summary>
-        public void SetAddresses(ushort firstAddress, ushort numberOfAddresses)
+        public static long GetMaxAddress(ModbusDataType dataType) => (SERVER_ARRAY_LENGTH - 1 - dataType.Size) / dataType.Size * dataType.Size;
+
+        /// <summary>
+        /// Sends the current values of the addresses, which nodes use
+        /// </summary>
+        private void SetOutputValues(IEnumerable<string> elementIDs)
         {
-            lock (_addressesSync)
+            foreach (var elementID in elementIDs)
             {
-                var addresses = Enumerable.Range(firstAddress, numberOfAddresses)
-                    .Where(address => (address % DataType.Size == 0) && (address + DataType.Size < SERVER_ARRAY_LENGTH))
-                    .Select(address => (ushort)address)
-                    .ToList();
-                var addedAddresses = addresses.Except(_addresses).ToList();
-                _addresses = addresses;
-                _type.SetElements(addresses.Select(address => new PluginNodeElement(GetElementID(address), $"Address {address}")).ToList());
-                addedAddresses.ForEach(SetOutputValue);
+                if (!ushort.TryParse(elementID, out var address))
+                    continue;
+
+                try
+                {
+                    _type.SetOutputValue(elementID, VALUE_PORT_ID, DataType.Read(address));
+                }
+                catch (Exception ex)
+                {
+                    log.ErrorOrDebug(ex);
+                }
             }
         }
 
-        private static string GetElementID(ushort address) => address.ToString();
-
-        private void SetOutputValue(ushort address)
-        {
-            try
-            {
-                _type.SetOutputValue(GetElementID(address), VALUE_PORT_ID, DataType.Read(address));
-            }
-            catch (Exception ex)
-            {
-                log.ErrorOrDebug(ex);
-            }
-        }
+        private void Type_UsedElementsChanged(object? sender, PluginNodeUsedElementsEventArgs args) => SetOutputValues(args.AddedElementIDs);
 
         /// <param name="firstAddress">The address of the first coil or register, which a client has written</param>
         private void ModbusManager_ValuesChanged(int firstAddress, int numberOfValues)
         {
-            foreach (var address in _addresses.Where(address => (address < firstAddress + numberOfValues) && (address + DataType.Size > firstAddress)))
-                SetOutputValue(address);
+            var changedElementIDs = _type.UsedElements.Where(elementID =>
+                ushort.TryParse(elementID, out var address) && (address < firstAddress + numberOfValues) && (address + DataType.Size > firstAddress));
+            SetOutputValues(changedElementIDs.ToList());
         }
 
         private void Type_InputChanged(object? sender, PluginNodeInputEventArgs args)
@@ -104,13 +104,20 @@ namespace org.dmxc.lumos.Kernel.Modbus.NodeTypes
             }
         }
 
+        /// <summary>
+        /// The input sources and output sinks of older projects become nodes of this type with the address at the end of their IDs
+        /// </summary>
         private static PluginNodeTypeBuilder CreateBuilder(string pluginID, ModbusDataType dataType)
         {
+            var legacyTypeName = dataType.Name.ToLowerInvariant();
             return PluginNodeTypeBuilder.Create(pluginID, dataType.Name, $"Modbus {dataType.Name}")
                 .WithCategory(CATEGORY)
                 .WithDescription($"A value of the type {dataType.Name} in the Modbus server, which clients can read and write")
+                .WithElementInput(T._("Address"), 0, GetMaxAddress(dataType), dataType.Size)
                 .AddOutput(VALUE_PORT_ID, "Value", dataType.IoType, dataType.Min, dataType.Max)
-                .AddInput(SET_PORT_ID, "Set", dataType.IoType, dataType.Min, dataType.Max);
+                .AddInput(SET_PORT_ID, "Set", dataType.IoType, dataType.Min, dataType.Max)
+                .AddLegacyMappingPrefix($"{legacyTypeName}ModbusRegisterSource-", false, VALUE_PORT_ID)
+                .AddLegacyMappingPrefix($"{legacyTypeName}ModbusRegisterSink-", true, SET_PORT_ID);
         }
     }
 }

@@ -1,6 +1,5 @@
 ﻿using Lumos.GUI.Resource;
 using Lumos.GUI.Run;
-using Lumos.GUI.Settings;
 using Lumos.GUI.Windows.ProjectExplorer;
 using LumosLIB.Kernel.Log;
 using LumosProtobuf.Resource;
@@ -9,7 +8,6 @@ using org.dmxc.lumos.Kernel.Run;
 using System.Collections.ObjectModel;
 using System.Drawing;
 using System.Drawing.Imaging;
-using T = LumosLIB.Tools.I18n.DummyT;
 
 namespace org.dmxc.lumos.Kernel.Modbus
 {
@@ -36,14 +34,11 @@ namespace org.dmxc.lumos.Kernel.Modbus
         {
             this.initializeManager();
             ResourceManager.getInstance().registerResourceProvider(this);
-            SettingsManager.getInstance().AddSettingsNode("Settings:Modbus", T._("Modbus"), "Modbus", EDisplayCategory.NEW_PROJECT_DEFAULTS | EDisplayCategory.CURRENT_PROJECT_SETTINGS);
-
         }
 
         void IManager.shutdown()
         {
             ResourceManager.getInstance().deregisterResourceProvider(this);
-            SettingsManager.getInstance().RemoveSettingsNode("Settings:Modbus");
             this.shutdownManager();
         }
 
@@ -53,7 +48,6 @@ namespace org.dmxc.lumos.Kernel.Modbus
             {
                 List<Type> l = new List<Type>()
                 {
-                    typeof(SettingsManager),
                     typeof(ResourceManager)
                 };
                 return l.AsReadOnly();
