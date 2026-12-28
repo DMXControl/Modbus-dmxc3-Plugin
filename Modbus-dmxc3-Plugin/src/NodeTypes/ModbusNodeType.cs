@@ -107,10 +107,10 @@ namespace org.dmxc.lumos.Kernel.Modbus.NodeTypes
         /// <summary>
         /// The input sources and output sinks of older projects become nodes of this type with the address at the end of their IDs
         /// </summary>
-        private static PluginNodeTypeBuilder CreateBuilder(string pluginID, ModbusDataType dataType)
+        private static NodeTypeBuilder CreateBuilder(string pluginID, ModbusDataType dataType)
         {
             var legacyTypeName = dataType.Name.ToLowerInvariant();
-            return PluginNodeTypeBuilder.Create(pluginID, dataType.Name, $"Modbus {dataType.Name}")
+            return NodeTypeBuilder.Create(pluginID, dataType.Name, $"Modbus {dataType.Name}")
                 .WithCategory(CATEGORY)
                 .WithDescription($"A value of the type {dataType.Name} in the Modbus server, which clients can read and write")
                 .WithElementInput(T._("Address"), 0, GetMaxAddress(dataType), dataType.Size)
