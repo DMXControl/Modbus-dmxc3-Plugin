@@ -1,5 +1,6 @@
 ﻿using LumosLIB.Kernel.Log;
 using org.dmxc.lumos.Kernel.Input.v2;
+using org.dmxc.lumos.Kernel.Input.v2.Nodes;
 using org.dmxc.lumos.Kernel.Input.v2.PluginNodes;
 using T = LumosLIB.Tools.I18n.DummyT;
 

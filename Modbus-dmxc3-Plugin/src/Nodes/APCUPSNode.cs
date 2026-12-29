@@ -1,33 +1,22 @@
-﻿using LumosLIB.Tools;
-using org.dmxc.lumos.Kernel.Modbus;
-using T = LumosLIB.Tools.I18n.DummyT;
+﻿using T = LumosLIB.Tools.I18n.DummyT;
 
-namespace org.dmxc.lumos.Kernel.Input.v2.Worker
+namespace org.dmxc.lumos.Kernel.Modbus.Nodes
 {
-
-#if DEBUG
-    public
-#endif
-        class APCUPSNode : AbstractModbusMasterNode
+    /// <summary>
+    /// The state of an uninterruptible power supply of APC
+    /// </summary>
+    public sealed class APCUPSNode : AbstractModbusMasterNode
     {
-        public static readonly string NAME = T._("APCUPS");
-        public static readonly string TYPE = "__APCUPS";
+        public const string TYPE_ID = "ApcUps";
+        public const string LEGACY_TYPE_ID = "__APCUPS";
 
-        private ushort[] defaultVisibleAddresses = new ushort[] { 4, 5, 6, 7, 8, 15, 16, 17, 18 };
-        public APCUPSNode(GraphNodeID id)
-            : base(id, NAME, TYPE, KnownCategories.ELECTRICITY)
+        private static readonly ushort[] defaultVisibleAddresses = { 4, 5, 6, 7, 8, 15, 16, 17, 18 };
+
+        public APCUPSNode()
+            : base(TYPE_ID, LEGACY_TYPE_ID, T._("APCUPS"), new APC_MGEGalaxy3500_SmartUPSVT_SmartUPS("192.168.11.200"))
         {
         }
 
-        public override void AddDefaultPorts()
-        {
-            base.AddDefaultPorts();
-
-            this.OutputRegisters.ForEach(or =>
-                ((AbstractGraphNodePort)or.Left).IsDefaultHidden = !defaultVisibleAddresses.Contains(or.Right.Address));
-        }
-
-        protected override AbstractModbusMaster ModbusMaster { get; } =
-            new APC_MGEGalaxy3500_SmartUPSVT_SmartUPS("192.168.11.200");
+        protected override IReadOnlyCollection<ushort> DefaultVisibleAddresses => defaultVisibleAddresses;
     }
 }

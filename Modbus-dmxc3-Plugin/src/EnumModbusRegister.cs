@@ -4,10 +4,11 @@
     {
         public sealed class EnumModbusRegister : AbstractModbusRegister
         {
-            private object value;
+            private int _value;
+
             public override object Value
             {
-                get { return this.value; }
+                get { return _value; }
             }
 
             public EnumModbusRegister(ushort address, string name = null) : base(address, 1, name)
@@ -16,7 +17,7 @@
 
             internal override void processNewValues(int[] values)
             {
-                this.value = values;
+                _value = values[0];
                 base.processNewValues(values);
             }
         }

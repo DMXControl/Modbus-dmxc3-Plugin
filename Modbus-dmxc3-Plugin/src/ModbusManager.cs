@@ -3,6 +3,7 @@ using LumosLIB.Kernel.Log;
 using LumosLIB.Tools;
 using LumosProtobuf.Resource;
 using org.dmxc.lumos.Kernel.Input.v2;
+using org.dmxc.lumos.Kernel.Modbus.Nodes;
 using org.dmxc.lumos.Kernel.Modbus.NodeTypes;
 using org.dmxc.lumos.Kernel.Monitoring;
 using org.dmxc.lumos.Kernel.Resource;
@@ -17,7 +18,7 @@ namespace org.dmxc.lumos.Kernel.Modbus
         private static readonly ModbusManager instance = new ModbusManager();
 
         /// <summary>
-        /// The ID, with which the node types are registered like the ones of a plugin
+        /// The ID, with which the nodes and node types are registered like the ones of a plugin
         /// </summary>
         public const string PLUGIN_ID = "f2d5bd0d-bcef-4baf-b519-eee53f105e7d";
 
@@ -62,6 +63,12 @@ namespace org.dmxc.lumos.Kernel.Modbus
 
             lock (_nodeTypesSync)
                 _nodeTypes.AddRange(ModbusDataType.All.Select(dataType => new ModbusNodeType(PLUGIN_ID, dataType)));
+
+#if DEBUG
+            InputManager.getInstance().RegisterNode(PLUGIN_ID, () => new APCUPSNode());
+            InputManager.getInstance().RegisterNode(PLUGIN_ID, () => new Janitza_RM96_E_PowerMeasurementNode());
+            InputManager.getInstance().RegisterNode(PLUGIN_ID, () => new SOCOMECPowerMeasurementNode());
+#endif
         }
 
         private void autoRefresh(object state)
@@ -266,6 +273,8 @@ namespace org.dmxc.lumos.Kernel.Modbus
                 _nodeTypes.ForEach(nodeType => nodeType.Dispose());
                 _nodeTypes.Clear();
             }
+
+            InputManager.getInstance().UnregisterPluginTypes(PLUGIN_ID);
 
             this.shutdownManager();
         }
